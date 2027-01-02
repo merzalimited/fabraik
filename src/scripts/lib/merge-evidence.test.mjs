@@ -1777,6 +1777,16 @@ test('coordinator model and effort are read from fetched main', () => {
   assert.throws(() => readCoordinator({ git: fetchedMainGit(settings({ coordinator: { effort: 'huge' } })) }), /pre-approved run setting unavailable on fetched main/);
 });
 
+// new behaviour
+test('776 readCoordinator gives the default job runtime beside the installed runtimes', () => {
+  const coordinator = { runtime: 'claude', model: 'sonnet', effort: 'high' };
+  const saved = fetchedMainGit(JSON.stringify({ version: 1, coordinator, defaultJobRuntime: 'codex' }));
+  const omitted = fetchedMainGit(JSON.stringify({ version: 1, coordinator }));
+  assert.partialDeepStrictEqual(readCoordinator({ git: saved, includeInstalled: true }), { ...coordinator, defaultJobRuntime: 'codex' });
+  assert.partialDeepStrictEqual(readCoordinator({ git: omitted, includeInstalled: true }), { ...coordinator, defaultJobRuntime: null });
+  assert.deepEqual(readCoordinator({ git: saved }), coordinator);
+});
+
 // ── the settings verdict ─────────────────────────────────────────────────────
 // `settingsVerdict` judges the settings file of a head against fetched main's in one real repository, whose main holds
 // the job base's own `runtimes.mjs`. Imported at run time, through unknown, so the type check passes before the export

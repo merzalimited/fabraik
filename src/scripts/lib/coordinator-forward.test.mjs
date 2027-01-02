@@ -3,10 +3,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { forwardNotes } from './coordinator.mjs';
+import { forwardNotes, reconcileRound } from './coordinator.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
 import { ROOT, space, withCoordinator, liveRecord, wireFixture, writeHomeList, NO_EXTENSIONLESS_FAKES, flagsOf, jobFixture, READY_BOARD,
-  forwardWatcherRecord, homeJobFixture, OFF_LINUX, reconciliationFile, setReconciliationParent, SESSION, KEPT_SESSION, wakeHash } from './coordinator-fixtures.mjs';
+  forwardWatcherRecord, homeJobFixture, OFF_LINUX, reconciliationFile, setReconciliationParent, SESSION, KEPT_SESSION, wakeHash, pinGit, settingsText,
+  commitCodexContracts, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, nativeArgv, runFlag, runLabels } from './coordinator-fixtures.mjs';
 
 // The `hc get --json` record of card `card`'s job terminal, a child of `parent` in space sp1, live at `status` since
 // `statusMs` unless `state` is finished.
@@ -1245,8 +1249,10 @@ function retainedForwarder(t) {
   job.details.t8 = watcher;
   job.replies['watch-' + wakeHash('sp1').slice(0, 26)] = { code: 0, stdout: JSON.stringify(watcher), stderr: '' };
   job.replies['read t8'] = { code: 0, stdout: 'forward-ready\n', stderr: '' };
-  const retain = (events, runScope) => job.forward({ parent: 't9', login: 'owner', commandId: SESSION,
-    coordinatorRoot: root, env: file.env, wallNow: () => wall, delay: immediateForwardRetries, events, runScope });
+  // Without `monitorGit` the retained command checks no checkout; `reentry` continues the registration of an earlier call.
+  /** @param {() => AsyncGenerator<string>} events @param {() => Promise<number | undefined>} runScope @param {{ monitorGit?: (args: string[]) => string, reentry?: boolean }} [checkout] */
+  const retain = (events, runScope, { monitorGit, reentry } = {}) => job.forward({ parent: 't9', login: 'owner', commandId: SESSION,
+    coordinatorRoot: root, env: file.env, wallNow: () => wall, delay: immediateForwardRetries, events, runScope, monitorGit, reentry });
   const notices = () => job.calls.filter(([verb]) => verb === 'send');
   return { root, run, file, job, retain, notices };
 }
@@ -1421,6 +1427,93 @@ test('ANTI-REGRESSION: 612 a recurring hold wakes again after a clear scan', asy
   assert.notEqual(recurring.id, initial.id);
   assert.deepEqual(recurring.gaps, initial.gaps);
   assert.deepEqual(notices(), [initial, recurring].map(({ id }) => ['send', 't9', 'Fabraik judgment batch ' + id + '.']));
+});
+
+// new behaviour
+test('ANTI-REGRESSION: 776 one monitor registration survives the handoff after a settings-only advance and launches the next job on the configured runtime', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, file, job, retain, notices } = retainedForwarder(t);
+  const SETTINGS = '.agents/factory-settings.json';
+  const commits = (files) => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+      pinGit(root, 'add', '--', path);
+    }
+    pinGit(root, 'commit', '-qm', 'fixture revision');
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    return pinGit(root, 'rev-parse', 'HEAD');
+  };
+  const saved = { runtimes: ['claude', 'codex'], coordinator: { model: 'sonnet', effort: 'high' } };
+  pinGit(root, 'remote', 'add', 'origin', 'https://github.com/example/one.git');
+  commits({ [SETTINGS]: settingsText(saved), 'scripts/coordinator.mjs': '// reconcile\n' });
+  const local = commitCodexContracts(root);
+  const target = commits({ [SETTINGS]: settingsText({ ...saved, defaultJobRuntime: 'codex' }) });
+  pinGit(root, 'reset', '--hard', local);
+
+  const git = (args) => args[0] === 'fetch' ? ''
+    : execFileSync('git', args, { cwd: root, env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' }, encoding: 'utf8', stdio: 'pipe' });
+  // As Herdr does, a launch is readable by its address before any listing shows it.
+  const hc = async (args) => {
+    const reply = await job.hc(args);
+    if (args[0] === 'run' && reply.code === 0) {
+      const { address } = JSON.parse(reply.stdout);
+      job.details[address] = { ...codex, address, parent: 't9', cwd: root, argv: nativeArgv(args), name: runFlag(args, '--name'), created_ms: file.monitor.heartbeat,
+        keep: true, labels: Object.fromEntries(runLabels(args).map((label) => label.split('='))) };
+    }
+    return reply;
+  };
+  const followMain = async ({ fetchedOid }) => {
+    pinGit(root, 'merge', '--ff-only', fetchedOid);
+    return 0;
+  };
+  // One retained call whose every event after the first waits until the call has settled its one round.
+  const call = async (reentry) => {
+    const settled = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+    const rounds = [];
+    /** @type {ReturnType<typeof file.read> | undefined} */
+    let state;
+    const printed = job.lines.length;
+    const result = await retain(async function* () {
+      yield nativeForwardSnapshot();
+      await settled.promise;
+      await new Promise((resolve) => { setImmediate(resolve); });
+      state = file.read();
+      yield JSON.stringify({ jsonrpc: '2.0', method: 'heartbeat', params: { seq: 11 } });
+    }, async () => {
+      try {
+        const [localOid, fetchedOid] = ['main', 'origin/main'].map((ref) => pinGit(root, 'rev-parse', ref));
+        rounds.push(await reconcileRound(/** @type {Parameters<typeof reconcileRound>[0]} */ ({ ...job.startOptions, coordinatorRoot: root, git, hc, env: file.env,
+          monitor: file.monitor, wallNow: () => file.monitor.heartbeat, localOid, fetchedOid, followMain, readCodexBinding: () => null,
+          checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }) })));
+        return rounds[0];
+      } finally {
+        settled.resolve();
+      }
+    }, { monitorGit: git, reentry });
+    return { result, rounds, state, lines: job.lines.slice(printed) };
+  };
+  const registration = { ...file.monitor, active: true };
+
+  const first = await call(false);
+  const said = first.lines.join('\n');
+  assert.deepEqual({ result: first.result, rounds: first.rounds, main: pinGit(root, 'rev-parse', 'main'), notices: notices(), launches: job.runs(), monitor: file.read().monitor },
+    { result: 0, rounds: [0], main: target, notices: [], launches: [], monitor: registration }, said);
+
+  const second = await call(true);
+  const continued = second.lines.join('\n');
+  assert.ok(!second.lines.includes('reconciliation-ready'), continued);
+  assert.deepEqual(second.rounds, [4], continued);
+  assert.equal(job.runs().length, 1, continued);
+  const argv = nativeArgv(job.runs()[0]);
+  assert.equal(argv.slice(1).find((word) => !/^\w+=/.test(word)), codexExecutable, argv.join(' '));
+  assert.ok(!argv.some((word) => word === '-m' || /^(?:ANTHROPIC_MODEL|CLAUDE_CODE_EFFORT_LEVEL|model_reasoning_effort)=/.test(word)), argv.join(' '));
+  assert.partialDeepStrictEqual(second.state?.monitor, registration, 'the registration outlives the launch');
+  const { pending } = file.read();
+  assert.deepEqual(notices(), [['send', 't9', `Fabraik judgment batch ${pending.id}.`]]);
+  assert.equal(pending.delivery, 'sent');
+  assert.deepEqual(pending.candidates.map(({ number }) => number), [6, 7]);
+  assert.deepEqual(pending.jobs.map(({ card, plans, pulls }) => ({ card, plans, pulls })), [{ card: 5, plans: [], pulls: [] }], 'the overlap evidence of the launched sibling');
 });
 
 // new behaviour: #612. A stop is routine only when the sweep has retired the job.

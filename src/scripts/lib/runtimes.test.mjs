@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, needNotResolveCause, presentRuntimes, readJobChoice, readRuntimes, readSettingsHeader, RUNTIMES, runtimeOf, SEATS, SETTINGS_PATH, treeSettings } from './runtimes.mjs';
+import { claudeSessionOf, EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, needNotResolveCause, presentRuntimes, readJobChoice, readRuntimes, readSettingsHeader, RUNTIMES, runtimeOf, SEATS, SETTINGS_PATH, treeSettings } from './runtimes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECOVERY = 'if a newer copy of the shared workflow admits this, undo the edit, apply the release update that installs that copy, then make the edit again';
@@ -301,6 +301,20 @@ test('securityProfiles admits only a plain object of repository IDs to the two e
     assert.throws(() => header({ securityProfiles }), refusal, found);
     const text = JSON.stringify({ version: 1, futureKey: true, securityProfiles });
     assert.throws(() => readSettingsHeader(text, 'settings.json', { admitUnknownKeys: true }), refusal, `${found} beside an unknown key`);
+  }
+});
+
+// new behaviour
+test('776 claudeSessionOf gives opus at medium under Antigravity or a saved Codex model, and keeps every other saved model with its effort', () => {
+  for (const [runtime, model, effort, session] of /** @type {['claude' | 'codex' | 'antigravity', string, string, { model: string, effort: string }][]} */ ([
+    ['codex', 'gpt-6.2-sol', 'high', { model: 'opus', effort: 'medium' }],
+    ['antigravity', 'gemini-4-neon-high', 'high', { model: 'opus', effort: 'medium' }],
+    ['claude', 'sonnet', 'high', { model: 'sonnet', effort: 'high' }],
+    ['codex', 'opus', 'high', { model: 'opus', effort: 'high' }],
+    ['codex', 'us.anthropic.claude-sonnet-4-6', 'high', { model: 'us.anthropic.claude-sonnet-4-6', effort: 'high' }],
+    ['codex', 'gpt-9-unlisted', 'high', { model: 'gpt-9-unlisted', effort: 'high' }],
+  ])) {
+    assert.deepEqual(claudeSessionOf({ runtime, model, effort }), session, `${runtime}, ${model}, ${effort}`);
   }
 });
 

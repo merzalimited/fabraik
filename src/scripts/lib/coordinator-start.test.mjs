@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
@@ -1608,29 +1608,34 @@ const assertNoHookSetting = (runs, label) => {
   }
 };
 
+// Card 5's fresh start from `root` under a live `parentRuntime` Coordinator whose fetched main holds the settings `settings`.
+/** @param {string} root @param {string} parentRuntime @param {object} settings */
+function projectStart(root, parentRuntime, settings) {
+  /** @type {Omit<ReturnType<typeof space>, 'tabs'> & {
+   *   tabs: { id: string, name: string, terminals?: { terminal: string, pane: string }[] }[]
+   * }} */
+  const project = space('spproject1', 'fabraik', [['tbjob5', 'job 5']], null, root);
+  const job = jobFixture({ root, spaces: [space('spother', 'elsewhere'), project], pages: READY_BOARD() });
+  if (parentRuntime === 'codex') job.details.t0 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't0', cwd: root };
+  if (parentRuntime === 'antigravity') job.details.t0 = { ...agyRecord('idle'), address: 't0', cwd: root };
+  const git = gitFor(settingsText(settings), [], { root });
+  const start = (choice = {}) => job.start(5, {
+    git,
+    checkCodexHooks: async () => ({
+      status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => job.calls.push(['<verify-executable>']),
+    }),
+    readCodexBinding: () => null,
+    ...choice,
+  });
+  return { job, project, start };
+}
+
 // new behaviour
 test('1127 starts the requested runtime in the same Herdr project tab', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { root, commit } = pinnedProject(t);
-  const ready = (parentRuntime, savedRuntime, runtimes = ['claude', 'codex']) => {
-    /** @type {Omit<ReturnType<typeof space>, 'tabs'> & {
-     *   tabs: { id: string, name: string, terminals?: { terminal: string, pane: string }[] }[]
-     * }} */
-    const project = space('spproject1', 'fabraik', [['tbjob5', 'job 5']], null, root);
-    const job = jobFixture({ root, spaces: [space('spother', 'elsewhere'), project], pages: READY_BOARD() });
-    if (parentRuntime === 'codex') job.details.t0 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't0', cwd: root };
-    if (parentRuntime === 'antigravity') job.details.t0 = { ...agyRecord('idle'), address: 't0', cwd: root };
-    const git = gitFor(settingsText({ runtimes, coordinator: { runtime: savedRuntime, model: 'sonnet', effort: 'high' } }), [], { root });
-    const start = (choice = {}) => job.start(5, {
-      git,
-      checkCodexHooks: async () => ({
-        status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => job.calls.push(['<verify-executable>']),
-      }),
-      readCodexBinding: () => null,
-      ...choice,
-    });
-    return { job, project, start };
-  };
+  const ready = (parentRuntime, savedRuntime, runtimes = ['claude', 'codex']) => projectStart(root, parentRuntime,
+    { runtimes, coordinator: { runtime: savedRuntime, model: 'sonnet', effort: 'high' } });
 
   // An Antigravity Coordinator starts a Claude Code job at opus and medium, whatever model the setting names for itself.
   /** @type {{ model: string, effort: string, runtime: 'codex' }} */
@@ -1673,6 +1678,106 @@ test('1127 starts the requested runtime in the same Herdr project tab', async (t
   assert.equal(await uninstalled.start({ runtimeOverride: 'codex' }), 1, uninstalled.job.lines.join('\n'));
   assert.match(uninstalled.job.lines.join('\n'), /\bjob runtime codex\b[^\n]*\bnot installed\b/i);
   assertStartReadsOnly(uninstalled.job, 'an uninstalled requested job runtime changes nothing');
+});
+
+// The program a job launch runs, then the words that choose its model and effort.
+const sessionOf = (run) => {
+  const argv = nativeArgv(run);
+  return [argv.slice(1).find((word) => !/^\w+=/.test(word)),
+    ...argv.filter((word, i) => /^(?:ANTHROPIC_MODEL|CLAUDE_CODE_EFFORT_LEVEL|model_reasoning_effort)=/.test(word) || argv[i - 1] === '-m')];
+};
+const claudeSession = (model, effort) => ['claude', `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`];
+const BOTH_RUNTIMES = { runtimes: ['claude', 'codex'] };
+
+// new behaviour
+test('776 a fresh job starts on the configured default runtime under every coordinator, with a model that runtime runs', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root } = pinnedProject(t);
+  const saved = (runtime, model) => ({ runtime, model, effort: 'high' });
+  /** @type {[string, string, object, object, string[]][]} */
+  const rows = [
+    ['default codex, live claude', 'claude', { defaultJobRuntime: 'codex', coordinator: saved('claude', 'sonnet') }, {}, [codexExecutable]],
+    ['default codex, live codex', 'codex', { defaultJobRuntime: 'codex', coordinator: saved('codex', 'gpt-6.2-sol') }, {}, [codexExecutable]],
+    ['default codex, live antigravity', 'antigravity', { defaultJobRuntime: 'codex', coordinator: saved('antigravity', 'gemini-4-neon-high') }, {}, [codexExecutable]],
+    ['default claude, saved claude sonnet', 'claude', { defaultJobRuntime: 'claude', coordinator: saved('claude', 'sonnet') }, {}, claudeSession('sonnet', 'high')],
+    ['default claude, saved codex gpt-6.2-sol', 'codex', { defaultJobRuntime: 'claude', coordinator: saved('codex', 'gpt-6.2-sol') }, {}, claudeSession('opus', 'medium')],
+    ['default claude, saved codex opus', 'codex', { defaultJobRuntime: 'claude', coordinator: saved('codex', 'opus') }, {}, claudeSession('opus', 'high')],
+    ['default claude, saved codex us.anthropic.claude-sonnet-4-6', 'codex', { defaultJobRuntime: 'claude', coordinator: saved('codex', 'us.anthropic.claude-sonnet-4-6') }, {},
+      claudeSession('us.anthropic.claude-sonnet-4-6', 'high')],
+    ['default claude, saved codex gpt-9-unlisted', 'codex', { defaultJobRuntime: 'claude', coordinator: saved('codex', 'gpt-9-unlisted') }, {}, claudeSession('gpt-9-unlisted', 'high')],
+    ['default claude, saved antigravity', 'antigravity', { defaultJobRuntime: 'claude', coordinator: saved('antigravity', 'gemini-4-neon-high') }, {}, claudeSession('opus', 'medium')],
+    ['no default, --runtime claude, saved codex gpt-6.2-sol', 'codex', { coordinator: saved('codex', 'gpt-6.2-sol') }, { runtimeOverride: 'claude' }, claudeSession('opus', 'medium')],
+  ];
+  const launched = {};
+  for (const [row, live, settings, choice] of rows) {
+    const { job, start } = projectStart(root, live, { ...BOTH_RUNTIMES, ...settings });
+    assert.equal(await start(choice), 0, `${row}: ${job.lines.join('\n')}`);
+    launched[row] = job.runs().map(sessionOf);
+  }
+
+  // On macOS a version-named Claude Code Coordinator can start no Codex job, the default included.
+  const mac = projectStart(root, 'claude', { ...BOTH_RUNTIMES, defaultJobRuntime: 'codex' });
+  mac.job.details.t0 = { ...mac.job.details.t0, ...structuredClone(MAC_CLAUDE) };
+  const status = await mac.start({ platform: 'darwin' });
+  const refusal = /is not the sole running Claude, Codex or Antigravity Coordinator/;
+  assert.deepEqual({ ...launched, macOS: { refused: status !== 0 && refusal.test(mac.job.lines.join('\n')), launched: mac.job.runs().map(sessionOf) } },
+    { ...Object.fromEntries(rows.map(([row, , , , session]) => [row, [session]])), macOS: { refused: true, launched: [] } });
+});
+
+// new behaviour
+test('776 a runtime or model named for one start wins for that start only', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root } = pinnedProject(t);
+  const plainCodex = [codexExecutable];
+  /** @type {[string, string, string, object, string[], string[]][]} */
+  const rows = [
+    ['--runtime claude over codex', 'claude', 'codex', { runtimeOverride: 'claude' }, claudeSession('sonnet', 'high'), plainCodex],
+    ['a Claude model over codex', 'claude', 'codex', { jobChoice: { model: 'haiku', effort: 'max', runtime: 'claude' } }, claudeSession('haiku', 'max'), plainCodex],
+    ['--runtime codex over claude', 'codex', 'claude', { runtimeOverride: 'codex' }, plainCodex, claudeSession('sonnet', 'high')],
+    ['a Codex model over claude', 'codex', 'claude', { jobChoice: { model: 'gpt-6-sol', effort: 'low', runtime: 'codex' } },
+      [codexExecutable, 'gpt-6-sol', 'model_reasoning_effort=low'], claudeSession('sonnet', 'high')],
+  ];
+  const launched = {};
+  for (const [row, live, defaultJobRuntime, choice] of rows) {
+    const settings = { ...BOTH_RUNTIMES, defaultJobRuntime, coordinator: { runtime: live, model: 'sonnet', effort: 'high' } };
+    launched[row] = [];
+    for (const named of [choice, {}]) {
+      const { job, start } = projectStart(root, live, settings);
+      assert.equal(await start(named), 0, `${row}: ${job.lines.join('\n')}`);
+      launched[row].push(...job.runs().map(sessionOf));
+    }
+  }
+  assert.deepEqual(launched, Object.fromEntries(rows.map(([row, , , , named, next]) => [row, [named, next]])));
+});
+
+// new behaviour
+test('776 a recorded job resumes on its own runtime under the opposite default', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, commit: workflow } = pinnedProject(t);
+  const settings = (defaultJobRuntime) => ({ ...BOTH_RUNTIMES, defaultJobRuntime, coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } });
+  const launched = {};
+  for (const [live, defaultJobRuntime] of [['claude', 'codex'], ['codex', 'claude']]) {
+    const { job, start } = projectStart(root, live, settings(defaultJobRuntime));
+    assert.equal(await start(), 0, job.lines.join('\n'));
+    launched[defaultJobRuntime] = job.runs().map(sessionOf);
+  }
+  assert.deepEqual(launched, { codex: [[codexExecutable]], claude: [claudeSession('sonnet', 'high')] }, 'a fresh start uses the default');
+
+  const git = (defaultJobRuntime) => gitFor(settingsText(settings(defaultJobRuntime)), [], { root, branches: [5] });
+  const recorded = { 'fabraik.model': 'fable', 'fabraik.effort': 'low' };
+  const claude = resumeFixture(root);
+  addKept(claude, 't11', 5, 'live', { ...keptLabels(5), ...recorded });
+  launchesReplacement(claude, 't20', { ...workflowLabels(workflow), ...recorded });
+  assert.equal(await claude.start(5, { cap: () => 1, ...resumeOptions('file'), git: git('codex') }), 0, claude.lines.join('\n'));
+  assert.deepEqual(claude.runs().map(sessionOf), [claudeSession('fable', 'low')]);
+  const [resumed] = claude.runs();
+  assert.equal(resumed[resumed.indexOf('--resume') + 1], KEPT_SESSION, resumed.join(' '));
+
+  const bound = codexJobFixture(true, undefined, { root, workflow });
+  bound.launch('t14h', 't90', KEPT_RUN);
+  assert.equal(await bound.start({ git: git('claude') }), 0, bound.job.lines.join('\n'));
+  assert.deepEqual(bound.job.runs().map((run) => sessionOf(run)[0]), [codexExecutable]);
+  assert.ok(bound.job.runs()[0].includes(KEPT_SESSION), bound.job.runs()[0].join(' '));
 });
 
 // new behaviour
@@ -2934,6 +3039,93 @@ test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps,
     if (!advances) assert.match(round.report() + JSON.stringify(round.file.read().pending), /activation|manifest|guard/i, name);
     noMerge(job);
   }
+});
+
+// new behaviour
+test('ANTI-REGRESSION: 776 an automatic round advances past a commit that changes only defaultJobRuntime, and holds on any companion change', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const SETTINGS = '.agents/factory-settings.json';
+  const AUTHORED = `src/${SETTINGS}`;
+  const text = (extra = {}) => JSON.stringify({ version: 1, runtimes: ['claude', 'codex'], greptile: false, herdr: true, waitForOwner: 'on-screen',
+    coordinator: { model: 'sonnet', effort: 'high' }, ...extra }, null, 2) + '\n';
+  const [omitted, codexDefault, claudeDefault] = [text(), text({ defaultJobRuntime: 'codex' }), text({ defaultJobRuntime: 'claude' })];
+  const claudeOnly = { runtimes: ['claude'] };
+  const gate = { 'scripts/gates/pre-push-main': 'gate change\n' };
+  // Moves `folder`'s fetched main past its own main by `commits`, each its files or a function that stages the change.
+  /** @returns {[string, string]} */
+  const arrives = (folder, commits) => {
+    const local = pinGit(folder, 'rev-parse', 'HEAD');
+    const target = commits.map((files) => commit(folder, typeof files === 'function' ? files(folder) ?? {} : files)).at(-1);
+    pinGit(folder, 'reset', '--hard', local);
+    return [local, target];
+  };
+  const executable = (folder) => {
+    writeFileSync(join(folder, SETTINGS), codexDefault);
+    pinGit(folder, 'add', '--', SETTINGS);
+    pinGit(folder, 'update-index', '--chmod=+x', '--', SETTINGS);
+  };
+  // The link's own text is the keyed settings file, so only its mode tells it from a plain change.
+  const symbolicLink = (folder) => {
+    unlinkSync(join(folder, SETTINGS));
+    symlinkSync(codexDefault, join(folder, SETTINGS));
+    pinGit(folder, 'add', '--', SETTINGS);
+  };
+  const removed = (folder) => { pinGit(folder, 'rm', '-q', '--', SETTINGS); };
+
+  const rows = /** @type {[string, 'advanced' | 'held', string | null, (Record<string, string> | ((folder: string) => void))[]][]} */ ([
+    ['omitted to codex', 'advanced', omitted, [{ [SETTINGS]: codexDefault }]],
+    ['codex to claude', 'advanced', codexDefault, [{ [SETTINGS]: claudeDefault }]],
+    ['claude to omitted', 'advanced', claudeDefault, [{ [SETTINGS]: omitted }]],
+    ['greptile changes too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', greptile: true }) }]],
+    ['a key at its default value is added too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', planApproval: false }) }]],
+    ['scripts/lib/runtimes.mjs changes too', 'held', omitted, [{ [SETTINGS]: codexDefault, 'scripts/lib/runtimes.mjs': '// runtimes change\n' }]],
+    ['an uninstalled runtime', 'held', text(claudeOnly), [{ [SETTINGS]: text({ ...claudeOnly, defaultJobRuntime: 'codex' }) }]],
+    ['invalid JSON', 'held', omitted, [{ [SETTINGS]: codexDefault.slice(0, -2) }]],
+    ['an unknown key', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', futureKey: true }) }]],
+    ['an executable file', 'held', omitted, [executable]],
+    ['a symbolic link', 'held', omitted, [symbolicLink]],
+    ['a settings file where there was none', 'held', null, [{ [SETTINGS]: codexDefault }]],
+    ['no settings file left', 'held', codexDefault, [removed]],
+    ['the src/ copy instead', 'held', omitted, [{ [AUTHORED]: codexDefault }]],
+    ['a reformat with no value change', 'held', codexDefault, [{ [SETTINGS]: JSON.stringify(JSON.parse(codexDefault)) }]],
+    ['a key change, then a gate change', 'held', omitted, [{ [SETTINGS]: codexDefault }, gate]],
+    ['a gate change, then a key change', 'held', omitted, [gate, { [SETTINGS]: codexDefault }]],
+  ]);
+  const observed = [];
+  // One round, whose outcome is `expected` only if every fact of that outcome holds.
+  const settles = async (row, expected, folder, [local, target], round, advanced) => {
+    const status = await round.run();
+    const facts = { status, updates: round.updates, launched: round.launched(), atTarget: pinGit(folder, 'rev-parse', 'main') === target,
+      unmoved: pinGit(folder, 'rev-parse', 'main') === local, gaps: round.file.read().pending?.gaps ?? [] };
+    const held = status === 4 && /guard|activation/i.test(facts.gaps.join(' ')) && !round.updates.length && !facts.launched.length && facts.unmoved;
+    observed.push({ row, expected, outcome: held ? 'held' : advanced(facts) ? 'advanced' : JSON.stringify(facts) });
+  };
+
+  const root = fabraikRepository(t);
+  const bare = pinGit(root, 'rev-parse', 'HEAD');
+  for (const [row, expected, base, commits] of rows) {
+    pinGit(root, 'reset', '--hard', bare);
+    if (base !== null) commit(root, { [SETTINGS]: base, [AUTHORED]: omitted });
+    const pair = arrives(root, commits);
+    await settles(row, expected, root, pair, automaticRound(t, standalone(root), root, { realSettings: true }),
+      ({ status, updates, launched, atTarget }) => status === 0 && isDeepStrictEqual(updates, [pair]) && atTarget && !launched.length);
+  }
+
+  // The Home's own main is moved by its own round, so there an advance is the project's round going on to its Ready card.
+  const clone = mergeClone(t);
+  commit(clone.home, { [SETTINGS]: omitted });
+  for (const [row, expected, next] of /** @type {const} */ ([
+    ["the Home's range sets only the key", 'advanced', claudeDefault],
+    ["the Home's range changes greptile too", 'held', text({ defaultJobRuntime: 'claude', greptile: true })],
+  ])) {
+    const pair = arrives(clone.home, [{ [SETTINGS]: next }]);
+    const job = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages: automaticBoard(enrolledIssue(5)) });
+    await settles(row, expected, clone.home, pair, automaticRound(t, job, clone.home, { realSettings: true }),
+      ({ status, launched }) => status === 0 && isDeepStrictEqual(launched, ['fabraik.card=5']));
+  }
+
+  assert.deepEqual(observed.filter(({ expected, outcome }) => outcome !== expected).map(({ row }) => row), [],
+    observed.map(({ row, expected, outcome }) => `${row}: expected ${expected}, observed ${outcome}`).join('\n'));
 });
 
 async function assertGuardActivationHeld(t, paths) {

@@ -2867,8 +2867,9 @@ export function homeJobFixture({ root, home, project, others = [], pages = READY
   return job;
 }
 
-// A round enters after the target-code sweep. Keep the real checkout, activation, inventory and start decisions.
-export function automaticRound(t, job, home = job.startOptions.root) {
+// A round enters after the target-code sweep. Keep the real checkout, activation, inventory and start decisions. The project's
+// settings reads answer the job's canned settings, or with `realSettings` the file the repository itself holds.
+export function automaticRound(t, job, home = job.startOptions.root, { realSettings = false } = {}) {
   const { root, now } = job.startOptions;
   const enrolled = home !== root;
   const file = reconciliationFile(home, lockFolder(t), { heartbeat: now(), space: enrolled ? 'sphome' : 'spproject1' });
@@ -2879,7 +2880,7 @@ export function automaticRound(t, job, home = job.startOptions.root) {
   /** @type {string[][]} */
   const writes = [];
   const git = (args) => {
-    if (args[0] === 'fetch' || args[0] === 'remote' || (['show', 'ls-tree'].includes(args[0]) && args.at(-1).endsWith('.agents/factory-settings.json'))) {
+    if (args[0] === 'fetch' || args[0] === 'remote' || (!realSettings && ['show', 'ls-tree'].includes(args[0]) && args.at(-1).endsWith('.agents/factory-settings.json'))) {
       return job.startOptions.git(args);
     }
     if (args.includes('merge')) writes.push(args);
