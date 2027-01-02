@@ -482,11 +482,13 @@ test('ANTI-REGRESSION: lane: a push holding a defaultJobRuntime change is refuse
     const saved = (settings) => edit(base, { [SETTINGS_PATH]: settingsText(settings) });
     const codex = saved({ defaultJobRuntime: 'codex' });
     const approved = saved({ planApproval: true });
+    // Tier 2 both set and cleared, so nothing but the push-wide rule can refuse a push that toggles it.
+    const reviewed = saved({ supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' } });
 
     const refusedRows = /** @type {[string, Tree[]][]} */ ([
       ['set, cleared, then another setting', [codex, base, approved]],
       ['set and cleared beside another setting the push keeps', [approved, saved({ planApproval: true, defaultJobRuntime: 'codex' }), approved]],
-      ['another setting set and cleared, then set', [approved, base, codex]],
+      ['another setting set and cleared, then set', [reviewed, base, codex]],
       // Only the seat-files judge admits a setting-only seat change.
       ...(mode === 'seat-files' ? [['set, cleared, then a seat change', [codex, base, edit(base, recordedSeat(CLAUDE_RETUNED))]]] : []),
     ]);
@@ -501,6 +503,7 @@ test('ANTI-REGRESSION: lane: a push holding a defaultJobRuntime change is refuse
       ['set, then changed', [codex, saved({ defaultJobRuntime: 'claude' })]],
       ['set, then a commit that changes nothing', [codex, codex]],
       ['no runtime change anywhere', [approved, saved({ planApproval: true, waitForOwner: 'always' })]],
+      ['another setting set and cleared with no runtime change', [reviewed, base, approved]],
     ]);
     for (const [name, later] of admittedRows) {
       const label = `${mode}: ${name}`;
