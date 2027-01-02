@@ -1940,6 +1940,84 @@ test('ANTI-REGRESSION: settingsOwed judges by fetched main\'s classifier, never 
   assert.equal(settingsOwed(head, { git, exec, repository }), true, 'fetched main\'s Tier 4 classifier holds the change, with no approval on the head');
 });
 
+// new behaviour
+// The reordered map comes first: a classifier that cannot read the key holds every change, so only an admitted
+// reordering shows that the key itself is judged.
+test('ANTI-REGRESSION: an enrolled project\'s securityProfiles change in either direction waits for the owner\'s approval at the exact head and base policy', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'security-profiles-owed-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const run = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: environment });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const settingsPath = '.agents/factory-settings.json';
+  const classifierPath = 'scripts/lib/runtimes.mjs';
+  const settingsOf = (securityProfiles) => JSON.stringify({ version: 1, securityProfiles });
+  const commitSettings = (text) => {
+    writeFileSync(join(cwd, settingsPath), text);
+    run('add', '.');
+    run('commit', '-q', '--allow-empty', '-m', 'settings');
+    return run('rev-parse', 'HEAD');
+  };
+  const fetchMain = (text) => run('update-ref', 'refs/remotes/origin/main', commitSettings(text));
+
+  run('init', '-q', '-b', 'main');
+  mkdirSync(join(cwd, '.agents'));
+  mkdirSync(join(cwd, 'scripts', 'lib'), { recursive: true });
+  writeFileSync(join(cwd, classifierPath), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
+
+  /** @type {(args: string[]) => string} */
+  const git = (args) => {
+    const result = spawnSync('git', args, { cwd, encoding: 'utf8', env: environment });
+    if (result.status !== 0) throw new Error(result.stderr);
+    return result.stdout;
+  };
+  const nameWithOwner = 'Example/Project';
+  /** @type {Map<string, object[]>} */
+  const statusesAt = new Map();
+  /** @type {(args: string[]) => string} */
+  const exec = ([, path]) => {
+    const [, sha] = /^repos\/Example\/Project\/commits\/([0-9a-f]{40})\/status\?/.exec(path) ?? [];
+    assert.ok(sha, `unexpected gh read: ${path}`);
+    const statuses = statusesAt.get(sha) ?? [];
+    return JSON.stringify({ sha, total_count: statuses.length, statuses });
+  };
+  const owed = (head) => settingsOwed(head, { git, exec, repository: () => ({ nameWithOwner }) });
+  // Fetched main holding the map `before`, and a head over it holding `after`.
+  const headOf = (before, after) => {
+    fetchMain(settingsOf(before));
+    return commitSettings(settingsOf(after));
+  };
+  const customer = 'customer-product';
+  const personal = 'personal-tool';
+
+  assert.equal(owed(headOf({ R_alpha: customer, R_beta: personal }, { R_beta: personal, R_alpha: customer })), false, 'reordering the same two entries');
+
+  const cases = /** @type {[string, Record<string, string>, Record<string, string>][]} */ ([
+    ['adding an entry with personal-tool', { R_alpha: customer }, { R_alpha: customer, R_beta: personal }],
+    ['adding an entry with an explicit customer-product', { R_alpha: customer }, { R_alpha: customer, R_beta: customer }],
+    ['personal-tool to customer-product', { R_alpha: personal }, { R_alpha: customer }],
+    ['removing an entry', { R_alpha: customer, R_beta: personal }, { R_alpha: customer }],
+    ['moving a value from one ID to another', { R_alpha: personal }, { R_beta: personal }],
+  ]);
+  for (const [label, before, after] of cases) assert.equal(owed(headOf(before, after)), true, label);
+
+  const head = headOf({ R_alpha: customer }, { R_alpha: personal });
+  assert.equal(owed(head), true, 'customer-product to personal-tool');
+  const blobs = [settingsPath, classifierPath].map((path) => run('rev-parse', `refs/remotes/origin/main:${path}`));
+  const policy = createHash('sha256').update(['example/project', ...blobs].join('\n')).digest('hex');
+  statusesAt.set(head, [{ context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${policy}`, target_url: null }]);
+  assert.equal(owed(head), false, 'customer-product to personal-tool, approved at this head and policy');
+
+  const sameTree = run('commit-tree', `${head}^{tree}`, '-p', head, '-m', 'same tree');
+  assert.equal(owed(sameTree), true, 'a new commit with the approved tree and no status of its own');
+  // Main's settings keep their meaning and change only their bytes, so the policy alone ends the approval.
+  fetchMain(`${settingsOf({ R_alpha: customer })}\n`);
+  assert.equal(owed(head), true, 'the approved head once fetched main\'s settings blob changed');
+});
+
 // ── review findings records ──────────────────────────────────────────────────
 // The record is three lines directly under the Review findings summary: its opening fence, one line of JSON and its
 // closing fence. Every record and message below is written out literally from card #700's plan.

@@ -230,7 +230,8 @@ keep narrow slices aligned:
   family in chat.
 
   For single-owner tools, `"securityProfile": "personal-tool"` keeps real secret and guard checks while skipping
-  hypothetical multi-tenant threats. Requested councils start immediately on your current service unless
+  hypothetical multi-tenant threats. A Home can also set this for an enrolled project that has no settings file of its
+  own. Requested councils start immediately on your current service unless
   `crossFamilyReview` is on or you name specific runtimes. See
   [the settings reference](../docs/INSTALL-SETTINGS-REFERENCE.md) and
   [`resume` section 6](../src/.agents/skills/resume/SKILL.md#6-verify-and-review).

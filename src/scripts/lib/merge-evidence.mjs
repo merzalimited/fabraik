@@ -129,17 +129,18 @@ function settingsRefusal(git, oid) {
 export const COMMIT_TEXT = '(?:[0-9a-f]{40}|[0-9a-f]{64})';
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);
 
-// Pin one local fetched-main object so a ref moving between reads cannot mix settings versions, and give the settings
-// header of its settings file (readSettingsHeader's result), where the file or a key is absent as the header defaults
-// it. With `herdr`, the same settings must also turn the Herdr add-on on.
-/** @param {{ git: (args: string[]) => string, herdr?: boolean }} options */
-export function readFetchedSettings({ git, herdr = false }) {
-  let oid;
+// The mode of the settings file in commit `oid`, or '' only where a listing that succeeded shows the commit has none. A
+// failed listing throws git's own error, which can contain credentials.
+/** @param {(args: string[]) => string} git @param {string} oid */
+export const settingsModeAt = (git, oid) => git(['ls-tree', '--full-tree', '--format=%(objectmode)', oid, '--', '.agents/factory-settings.json']).trim();
+
+// The settings header of the settings file in commit `oid`, defaulted where settingsModeAt shows the commit has none, with
+// `oid`. Anything it cannot read throws a refusal worded for fetched main, so a caller reading another commit gives its own.
+/** @param {(args: string[]) => string} git @param {string} oid */
+export function readSettingsAt(git, oid) {
   let text;
   try {
-    oid = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
-    if (!new RegExp(`^${COMMIT_TEXT}$`).test(oid)) throw new Error('invalid fetched-main object');
-    const mode = git(['ls-tree', '--full-tree', '--format=%(objectmode)', oid, '--', '.agents/factory-settings.json']).trim();
+    const mode = settingsModeAt(git, oid);
     if (mode) {
       if (mode !== '100644' && mode !== '100755') throw new Error('nonregular settings entry');
       text = git(['show', `${oid}:.agents/factory-settings.json`]);
@@ -155,8 +156,25 @@ export function readFetchedSettings({ git, herdr = false }) {
     // Refusals can carry untrusted settings values; code older than fetched main refuses settings it does not know.
     throw new Error(settingsRefusal(git, oid));
   }
-  if (herdr && !header.herdr) throw Object.assign(new Error('Herdr add-on off on fetched main; herdr must be true in .agents/factory-settings.json on main'), { code: 'HERDR_OFF' });
   return { ...header, oid };
+}
+
+// Pin one local fetched-main object so a ref moving between reads cannot mix settings versions, and give the settings
+// header of its settings file (readSettingsHeader's result), where the file or a key is absent as the header defaults
+// it. With `herdr`, the same settings must also turn the Herdr add-on on.
+/** @param {{ git: (args: string[]) => string, herdr?: boolean }} options */
+export function readFetchedSettings({ git, herdr = false }) {
+  let oid;
+  try {
+    oid = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim();
+    if (!new RegExp(`^${COMMIT_TEXT}$`).test(oid)) throw new Error('invalid fetched-main object');
+  } catch {
+    // Child errors can contain credentials.
+    throw new Error(SETTING_UNAVAILABLE);
+  }
+  const settings = readSettingsAt(git, oid);
+  if (herdr && !settings.herdr) throw Object.assign(new Error('Herdr add-on off on fetched main; herdr must be true in .agents/factory-settings.json on main'), { code: 'HERDR_OFF' });
+  return settings;
 }
 
 // A configured model is eligible as review evidence only with cross-family review authorized. The settings reader admits

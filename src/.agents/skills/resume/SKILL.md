@@ -318,8 +318,8 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
   session never narrows such a plan inline or merges slices to fit. A card that came out of a split is never split
   again on a session's own judgment; only the owner starts another split.
 - Before implementation, fix in the plan each claim's expected result, observation point, and construction mode under
-  `docs/TESTING-STRATEGY.md`, calibrated to the project's base `securityProfile`. If the runnable baseline or
-  observation is unavailable, use its alternative or stop. Model choice changes no admission. Exact test filenames,
+  `docs/TESTING-STRATEGY.md`, calibrated to the base or [Home](references/home-job.md) `securityProfile`. If the
+  runnable baseline or observation is unavailable, use its alternative or stop. Model choice changes no admission. Exact test filenames,
   titles, CLI commands, fixtures, cost-tier placement, `new behaviour` / `existing behaviour` labels, affected existing
   test selections, and mutation recipes are fixed in the slice's Build handoff before dispatch (`test-only` handoff for
   `strict-tdd`, normal builder handoff for `evidence-required` and `preservation`), checked on first run through

@@ -83,6 +83,9 @@ A card snapshot passed with `--card` is read once without a GitHub lookup. To re
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
 writer, base and head, and `--seats primary` or `--seats supplemental`. Confirm the frozen refs still match before
 retrying. Retain valid peer evidence and any running or finished `security-reviewer` attempt, which a seat retry never starts again, and keep peer findings private from the retry.
+For a coordinated Home project, any two verdicts, a first manual or mixed pair included, count together only where
+both seats' `Security profile:` lines agree up to the Home commit; otherwise both seats run again. A manual retry first
+reruns `profile`.
 
 If the runner refuses or fails, record the reason and diagnose it. A refusal before an attempt is reserved creates
 no snapshot and leaves no peer result to retain; establish a
@@ -109,8 +112,9 @@ job-directory invocation in `resume` section 3. `<out>` is a distinct attempt fo
 Give each seat its own private `<out>/primary/` or `<out>/supplemental/` output folder and create both before preparing
 prompts. Use a fresh reservation for every attempt.
 
-Read `<branch>` with `git branch --show-current`, `<base>` with `git merge-base origin/main HEAD`, and `<head>` with
-`git rev-parse HEAD`. Use those full commit values in both dispatches, never moving branch names. Both seats inspect
+Read `<branch>` with `git branch --show-current`, `<base>` with
+`git merge-base refs/remotes/origin/main HEAD`, and `<head>` with `git rev-parse HEAD`. Use those full commit values in
+both dispatches, never moving branch names. Both seats inspect
 `git diff <base>...<head>` and files at `<head>`. Capture the card and comments once as `<out>/card.md`:
 
 ```sh
@@ -132,7 +136,13 @@ frozen refs, requirements, pending list and that settled list, and every `review
 dispatch that ledger copy, a native own-family primary dispatch included, so each reviewer reports only on what is
 already settled.
 
+For a coordinated Home project, take **Security profile** in [Job under a home](../resume/references/home-job.md) before
+each dispatch made outside the runner; where it gives no lines, dispatch nothing.
+
 ### Manual fallback
+
+Each Codex, Claude or Antigravity assignment for a coordinated Home project opens with the two lines
+[Freeze the inputs](#freeze-the-inputs) obtains.
 
 For a Codex seat run by hand, use the [named read-only seat
 launcher](../resume/references/codex.md#named-read-only-seat-launcher) once per seat; it refuses an encrypted child
@@ -180,8 +190,9 @@ For Codex, read the relay in `<seat-out>/review.md`, require the named completio
 receipt in a launcher progress event in `<seat-out>/events.jsonl`, and
 [verify the native result](../resume/references/codex.md#verify-the-native-result). For Claude, read the final message
 inside `<seat-out>/result.json`. A clean verdict requires the same evidence. Missing, capped, unavailable,
-wrong-seat or malformed results fail validation. Diagnose and rerun malformed or capped attempts
-against the same frozen inputs with peer findings still private. For provider unavailability, follow
+wrong-seat or malformed results fail validation. For a coordinated Home project, the two verdicts also need the
+matching `Security profile:` lines that [Run the pair](#run-the-pair) requires. Diagnose and rerun malformed or capped
+attempts against the same frozen inputs with peer findings still private. For provider unavailability, follow
 [review routes](../resume/references/review-routes.md).
 
 **A review too large to finish.** A seat that returns incomplete because the change is too large to read whole, in

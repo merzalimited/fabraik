@@ -18,13 +18,13 @@ for the owner's yes, except a job a Herdr coordinator starts, which ignores the 
 | Entry | What it gives |
 |---|---|
 | [Keys](#keys) | Every key's accepted values, default when left out and purpose |
-| [Security review](#security-review) | How to opt in to review for a single-owner tool |
+| [Security review](#security-review) | How to opt in to review for a single-owner tool, and how a Home [sets it for an enrolled project](#set-it-from-a-home) |
 | [Merging on evidence](#merging-on-evidence) | What `on-screen` and `when-needed` let through, and the pages that hold their rules |
 | [Changes past Tier 2](#changes-past-tier-2) | What holds a pull request's settings change for the owner's approval, and what that hold does not stop |
 | [Propose a change with pull](#propose-a-change-with-pull) | How a change past Tier 2 becomes a held draft pull request, and what it prints |
 | [Take back a tightening with undo](#take-back-a-tightening-with-undo) | How a tightening a `main` save recorded is proposed back |
 | [Read a pull request with status](#read-a-pull-request-with-status) | The statuses of a settings pull request, and the list of open ones |
-| [Run it for an enrolled project](#run-it-for-an-enrolled-project) | The pair that aims `main`, `pull`, `undo` and `status` at a Home's project, and what then runs |
+| [Run it for an enrolled project](#run-it-for-an-enrolled-project) | The pair that aims `main`, `pull`, `undo` and `status` at a Home's project, what then runs, and the [`profile` command](#read-an-enrolled-projects-security-profile) |
 | [Keys with no tier](#keys-with-no-tier) | Which keys `main` refuses, and the pointer to `pull` |
 | [One push destination](#one-push-destination) | The remote configuration a run refuses |
 
@@ -50,6 +50,7 @@ passes over it, and the pull request's own required check judges it.
 | `waitForOwner` | `"always"`, `"on-screen"` or `"when-needed"` | `always` when the file or the key is missing | Sets when finished work waits for the owner. The session reads it from the fetched `main`; the launcher, the Herdr coordinator and every board check also read it. At `always` every finished card waits for the owner and a run takes no card; at `on-screen` or `when-needed` a run takes `Ready` cards. A job a Herdr coordinator starts ignores it. An update never asks for it and never writes it |
 | `jobHistory` | `true` or `false` | Off unless the file holds `"jobHistory": true` | Turns on content-free per-job history records, kept outside the checkout; [Job history](JOB-HISTORY.md) holds the record format, storage and deletion. The recorder reads it from the checkout the command runs in; an install reports its state |
 | `securityProfile` | `"customer-product"` or `"personal-tool"` | `"customer-product"` when the file or key is absent | Sets the assumptions for [security review](#security-review) at the reviewed project's original base commit |
+| `securityProfiles` | An object from an enrolled project's GitHub repository ID to `"customer-product"` or `"personal-tool"` | `{}` | In a Home, sets an enrolled project's security profile. It is read from the Home's fetched `main` and governs only where that project has no settings file |
 | `coordinator` | An object of the optional keys `runtime` (`claude`, `codex` or `antigravity`), `model` (a model name) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) | Claude Code, `opus`, `medium` | Sets the runtime of the Herdr coordinator's session. Where `runtime` is `claude` or `antigravity`, `model` and `effort` set its model and effort; an Antigravity coordinator defaults to `gemini-4-neon-high` at `medium`, and the jobs it starts run Claude Code at `opus` and `medium`, or Codex where Claude Code is not installed; a Codex coordinator ignores both |
 | `externalReviewUnavailable` | `true`, or a re-check date written `"YYYY-MM-DD"` | Off | Records the external review as unavailable for every job, so none reads the allowance or asks about it, until the key is removed or the date arrives. The session reads it from one fetched `main` commit; the `greptile` skill owns its rules |
 | `supplementalReviewer` | An object with `runtime` (`"antigravity"`) and optional `model` (a model name, defaulting to `"gemini-4-neon-high"`) | Off (uses the repository's existing supplemental seat) | Routes the supplemental review pass to Antigravity (`agy`) on both cross-family routes when `agy` is available on the machine; falls back to the repository's configured supplemental seat and records the fallback when `agy` is unavailable |
@@ -77,6 +78,62 @@ First install a release that supports `securityProfile` in the project and in an
 To opt in, run `node scripts/settings.mjs pull securityProfile=personal-tool`. To restore the default, use
 `node scripts/settings.mjs pull securityProfile=default`. Either change of profile opens a
 [held draft](#keys-with-no-tier) for the owner's approval of the exact head and base policy.
+
+### Set it from a Home
+
+A Home can set the profile of an enrolled project, one its `<home>/.agents/home-projects.json` lists as
+`"coordinated": true`, with `securityProfiles` in the Home's own `.agents/factory-settings.json`. The key maps the
+project's GitHub repository ID, which is its `repositoryId` in that list, to `"customer-product"` or `"personal-tool"`.
+The Home needs the installed workflow. A lock-based Home, set up by [`init --home`](INSTALL-INIT-REFERENCE.md#set-up-a-home) with
+`<home>/.agents/fabraik-lock.json`, can neither propose nor approve this setting. Before adding the key, follow
+[the update and rollback order](INSTALL-UPDATE.md#add-or-remove-securityprofiles-in-a-home).
+
+Which value governs a job is decided at the project base, the commit the job's work starts from on the project's `main`:
+
+| Home entry for the repository | Project settings file at the base | Value |
+|---|---|---|
+| Yes | None | The Home entry |
+| No | Present and readable | The file's `securityProfile`, or `customer-product` where the file leaves it out |
+| No | None | `customer-product` |
+| Yes | Any file, readable or not | Unresolved |
+| No | Malformed | Unresolved |
+
+Unresolved stops that project's reviews. Home settings that cannot be read are unresolved too, and so is a project whose
+clone's effective origin is not the listed repository, whatever the map holds. Only the project base and the Home's
+fetched `main` are read, so no worktree file, project head or Home pull request head chooses the value.
+
+| Cause | Remedy |
+|---|---|
+| A readable project settings file beside a Home entry | Remove the Home entry through a Home pull request, so the file governs; or the owner removes the file from the project's `main` and the job is rebased onto it, so the entry governs |
+| A malformed project settings file, no Home entry | The owner repairs the project's `main` and the job is rebased onto it |
+| A malformed project settings file beside a Home entry | The owner repairs the project's `main` and the job is rebased onto it. Removing the entry cannot repair the file. If the repair keeps a settings file, remove the entry too |
+
+Adding, changing or removing an entry, or moving it to another ID, in either direction, is a change with
+[no tier](#keys-with-no-tier). In the Home, propose it for the Home itself with `pull`, without the `--project` and
+`--clone` pair, which would edit the project's settings instead. The draft waits for the owner's approval of the exact
+head and base policy.
+
+> The value replaces the whole map. Repeat every other project's entry, or the change removes it.
+
+```sh title="Terminal"
+node scripts/settings.mjs pull 'securityProfiles={"{{REPOSITORY_ID}}":"personal-tool","{{OTHER_REPOSITORY_ID}}":"customer-product"}'
+```
+
+Replace each placeholder with a repository ID. To remove one entry, give the map without it.
+`securityProfiles=default` removes them all, and is also how to remove the last entry: never give an empty map, which
+stays in the file as a stored key.
+
+An entry follows the repository ID:
+
+| What happens to the project | What happens to its entry |
+|---|---|
+| The repository is renamed or transferred | The ID stays, and so does the value |
+| The project is removed from the list | The entry stays and does nothing |
+| The same repository is enrolled again | The entry applies again |
+| The repository is recreated | It has a new ID and no entry |
+
+While the map is not empty, an enrolled project whose listed ID differs from GitHub's live ID is unresolved, whether or
+not it has an entry. The [`profile` command](#read-an-enrolled-projects-security-profile) shows what governs a job.
 
 ## Merging on evidence
 
@@ -241,9 +298,36 @@ The commands an enrolled run prints for the Home to run end with the pair, each 
 shell, as in `node scripts/settings.mjs status --pull=<n> '--project=<name>' '--clone=<path>'`. The `undo` line a `main`
 save prints and the `status` line a `pull` prints carry it. The approval command does not, as above.
 
+The pair aims a command at the project's settings. [`securityProfiles`](#set-it-from-a-home) is the Home's own key, so
+`pull` takes no pair for it.
+
+#### Read an enrolled project's security profile
+
+`profile` is a read for a job's reviews. Run it in the Home; a coordinated job runs the script from
+`$FABRAIK_WORKFLOW_ROOT`, and a lock-based Home with no pinned workflow through the
+[verified launcher](INSTALL-INIT-REFERENCE.md#run-a-verified-command):
+
+```sh title="Terminal"
+node scripts/settings.mjs profile --project={{PROJECT_NAME}} --clone={{CLONE_PATH}} --issue={{CARD_NUMBER}}
+```
+
+All three options are required and no other is accepted. The one worktree of the clone on branch `job/<N>` gives the
+project base: where its `HEAD` left the clone's `origin/main`. The command fetches the Home's `main` and fetches nothing
+in the project's clone, to which it writes nothing.
+
+| Exit | Output | Meaning |
+|---|---|---|
+| 0 | `Enrolled Home project: <name>`, then `Security profile: <value> (<source>; repository <id>; project base <commit>; Home main <commit>)` | The value governs. `<source>` is `Home settings`, `project settings` or `default` |
+| 1 | `Security profile: unresolved (<cause>)` | No value governs. The cause quotes no settings |
+| 2 | Nothing on standard output; the reason on stderr | A bad argument, a project or clone the Home does not admit, or not exactly one worktree on `job/<N>` |
+
+[The job steps](../src/.agents/skills/resume/references/home-job.md), under **Security profile**, say
+when a session runs it and what it does with each result.
+
 ### Keys with no tier
 
-`version`, `deliveryLane`, `coordinator`, `externalReviewUnavailable`, `jobHistory` and `securityProfile` have no tier.
+`version`, `deliveryLane`, `coordinator`, `externalReviewUnavailable`, `jobHistory`, `securityProfile` and
+`securityProfiles` have no tier.
 `main` refuses a batch that changes one, naming `node scripts/settings.mjs pull`. `pull` opens them as a held draft like any other change past Tier 2.
 `main` refuses a batch whole, so a refused key saves nothing beside it.
 

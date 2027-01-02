@@ -13,7 +13,7 @@ import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, nee
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECOVERY = 'if a newer copy of the shared workflow admits this, undo the edit, apply the release update that installs that copy, then make the edit again';
-const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory and securityProfile';
+const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles';
 
 const header = (extra) => readSettingsHeader(JSON.stringify({ version: 1, ...extra }), 'settings.json');
 
@@ -246,9 +246,9 @@ test('ANTI-REGRESSION: waitForOwner is admitted as always, on-screen or when-nee
 
 test('the settings keys are exactly the keys the settings reader admits', async () => {
   const { SETTINGS_KEYS } = await import('./runtimes.mjs');
-  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile']);
+  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile', 'securityProfiles']);
   assert.equal(Object.isFrozen(SETTINGS_KEYS), true);
-  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true, securityProfile: 'personal-tool' };
+  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true, securityProfile: 'personal-tool', securityProfiles: { R_alpha: 'personal-tool' } };
   for (const key of SETTINGS_KEYS) {
     assert.doesNotThrow(() => readSettingsHeader(JSON.stringify({ version: 1, [key]: valid[key] }), 'settings.json'), key);
   }
@@ -279,6 +279,28 @@ test('ANTI-REGRESSION: securityProfile requires an explicit valid personal-tool 
     assert.throws(() => header({ securityProfile }), refusal);
     const text = JSON.stringify({ version: 1, futureKey: true, securityProfile });
     assert.throws(() => readSettingsHeader(text, 'settings.json', { admitUnknownKeys: true }), refusal);
+  }
+});
+
+// new behaviour
+test('securityProfiles admits only a plain object of repository IDs to the two exact profiles', () => {
+  const profilesOf = (read) => Reflect.get(read, 'securityProfiles');
+  assert.deepEqual(profilesOf(readSettingsHeader(undefined, 'settings.json')), {}, 'an absent file');
+  assert.deepEqual(profilesOf(header({})), {}, 'an absent key');
+  assert.deepEqual(profilesOf(header({ securityProfiles: { R_alpha: 'customer-product', R_beta: 'personal-tool' } })), { R_alpha: 'customer-product', R_beta: 'personal-tool' });
+
+  const own = profilesOf(readSettingsHeader('{"version":1,"securityProfiles":{"__proto__":"personal-tool","R_alpha":"customer-product"}}', 'settings.json'));
+  assert.deepEqual(Object.entries(own), [['__proto__', 'personal-tool'], ['R_alpha', 'customer-product']]);
+  assert.equal(Object.getPrototypeOf(own), Object.prototype);
+
+  const refusedValues = [null, true, 'Personal-tool', ' personal-tool', 'unknown', ['personal-tool']];
+  const refused = [null, true, 1, 'personal-tool', ['personal-tool'], { '': 'personal-tool' }, { '  ': 'personal-tool' }, ...refusedValues.map((value) => ({ R_alpha: value }))];
+  for (const securityProfiles of refused) {
+    const refusal = /^Error: settings\.json: securityProfiles: /;
+    const found = JSON.stringify(securityProfiles);
+    assert.throws(() => header({ securityProfiles }), refusal, found);
+    const text = JSON.stringify({ version: 1, futureKey: true, securityProfiles });
+    assert.throws(() => readSettingsHeader(text, 'settings.json', { admitUnknownKeys: true }), refusal, `${found} beside an unknown key`);
   }
 });
 

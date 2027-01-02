@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // settings.mjs — saves a batch of Tier 2 project settings changes straight to the remote's main, proposes a batch held
 // for the owner as a draft pull request, reports where such a pull request stands, writes the owner's approval of a pull
-// request's settings change past Tier 2, or saves this machine's Herdr job cap to its lead file.
+// request's settings change past Tier 2, prints the security profile of an enrolled project's job, or saves this
+// machine's Herdr job cap to its lead file.
 // `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
 // or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
 // values, with `choices`: each value the Queue panel offers that main does not already hold, as `{ key, value, tier,
@@ -42,23 +43,29 @@
 // only where open pull request <n> of origin's repository is at <head>, based on main, and carries a settings change past
 // Tier 2 whose policy, as fetched main gives it now, is <base>, and, where `--url=<pull request URL>` is given, whose URL is that one, and not where that approval is already the latest. Exit 0
 // when written or already the latest, the line on stdout; 1 when refused, the reason as one line on stderr.
+// `profile`: jobSecurityProfile in home-project.mjs owns the value, for the job of the enrolled project `<name>` on
+// `job/<N>`, read at the job's own base and the working Home's main, fetched now with hooks off. It fetches nothing in the
+// project's clone. Exit 0 with the project's line and the profile line on stdout; 1 with the one unresolved line, its fixed
+// cause quoting no settings; 2 with nothing on stdout and the reason on stderr where the Home does not admit the project or
+// clone, or not exactly one worktree is on that branch.
 // `machine`: the cap, under the coordinator's cap lock, is a whole number from 1, or `off`, which skips the running-place
 // count; a running coordinator applies it at its next start. Exit 0 when saved; 1 when this repository has Herdr off or
 // lacks the Herdr add-on's files, or the save failed, the reason on stdout.
 // Each exits 2 on a bad argument, before any file is read, the reason and usage on stderr.
 // Run: node scripts/settings.mjs state | main <key>=<value|default>... | pull <key>=<value|default>...
-//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] [--project=<name> --clone=<path>] | machine cap=<whole number from 1|off>
+//   | undo <40 lowercase hex> | status [--json] --pull=<n> | status --json | approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] [--project=<name> --clone=<path>]
+//   | profile --project=<name> --clone=<path> --issue=<N> | machine cap=<whole number from 1|off>
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { runGh } from './lib/gh-exec.mjs';
-import { enrolledProject, workingHome } from './lib/home-project.mjs';
-import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository, PULL_URL } from './lib/merge-evidence.mjs';
+import { ENROLLED_PROJECT_MARKER, enrolledProject, fetchedMainEnvironment, fetchedMainGit, homeProjectUse, jobSecurityProfile, jobWorktree, projectBase, workingHome } from './lib/home-project.mjs';
+import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository, PULL_URL, readSettingsAt } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { fetchHomeCommit } from './lib/resume-start.mjs';
-import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
+import { RUNTIMES, SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
 import { fetchPinned, gitSteps, NO_HOOKS, openSettingsPull, ownedRun, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
 import { SETTINGS_SCHEMA, leadFilePath, parseCap, projectChoices, readCap, readPanelProject, settingsProposal, writeCap } from './lib/settings-state.mjs';
 
@@ -70,6 +77,7 @@ const USAGE = [
   'usage: node scripts/settings.mjs status [--json] --pull=<n> [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs status --json [--project=<name> --clone=<path>]',
   'usage: node scripts/settings.mjs approve-settings --pull=<n> --head=<40 lowercase hex> --base=<64 lowercase hex> [--url=<pull request URL>] [--project=<name> --clone=<path>]',
+  'usage: node scripts/settings.mjs profile --project=<name> --clone=<path> --issue=<N>',
   'usage: node scripts/settings.mjs machine cap=<whole number from 1|off>',
 ];
 // The cap lock is a Herdr add-on file, so it is loaded only after the tree's settings turn Herdr on.
@@ -259,6 +267,58 @@ function printStatus({ pull: number, json }, { root, gh, print, printError, enro
   }, enrolled);
 }
 
+// The `profile` request, or null for any other shape: the enrolled pair and one issue number, with no other option or
+// operand.
+function readProfile(args) {
+  const target = takeEnrolled(args);
+  const issue = target?.rest.length === 1 ? /^--issue=([1-9]\d*)$/.exec(target.rest[0])?.[1] : undefined;
+  return target?.enrolled === undefined || issue === undefined ? null : { ...target.enrolled, issue };
+}
+
+// The commit the home's main is at on its origin now, or null where it cannot be fetched.
+function fetchedHomeMain(home, fetchTimeoutMs) {
+  const executable = gitExecutable();
+  if (!executable) return null;
+  const env = fetchedMainEnvironment();
+  try {
+    return fetchHomeCommit((...args) => spawnSync(executable, [...NO_HOOKS, ...args], { cwd: home, env, encoding: 'utf8', timeout: fetchTimeoutMs }));
+  } catch {
+    return null;
+  }
+}
+
+// The runtimes the home's settings at `homeMain` name, or every runtime, which admits the fewest projects, where they
+// cannot be read.
+function homeRuntimes(home, homeMain) {
+  if (homeMain === null) return RUNTIMES;
+  try {
+    return readSettingsAt(fetchedMainGit(home), homeMain).runtimes;
+  } catch {
+    return RUNTIMES;
+  }
+}
+
+// The `profile` command, as the contract at the top of this file says. A refusal to admit the job throws.
+function printProfile({ project, clone, issue }, { env, print, fetchTimeoutMs }) {
+  const home = workingHome();
+  const { root } = enrolledProject({ project, clone, home });
+  const homeMain = fetchedHomeMain(home, fetchTimeoutMs);
+  const answer = homeProjectUse({ home, find: { clone: root, runtimes: homeRuntimes(home, homeMain) } });
+  if (answer.use !== 'usable') throw new Error(answer.cause);
+  const { entry } = answer;
+  const worktree = jobWorktree(root, issue);
+  let base;
+  try {
+    base = projectBase(fetchedMainGit(worktree));
+  } catch {
+    base = null;
+  }
+  const { value, line } = jobSecurityProfile({ home, entry, base, homeMain, gh: ghRunner(root, env) });
+  if (value !== undefined) print(`${ENROLLED_PROJECT_MARKER}${entry.name}`);
+  print(line);
+  return value === undefined ? 1 : 0;
+}
+
 // The commands that act on a project's main, each reading its arguments, without the enrolled pair, as its request: null
 // for a usage error, or a throw naming the argument.
 const PROJECT_COMMANDS = {
@@ -347,6 +407,20 @@ export async function main(args, {
     } catch (error) {
       printError(/** @type {Error} */ (error).message.replace(/\s*[\r\n]+\s*/g, ' '));
       return 1;
+    }
+  }
+  if (args[0] === 'profile') {
+    const request = readProfile(args.slice(1));
+    if (request === null) {
+      printError('profile takes --project, --clone and --issue together, each once with a value, and nothing else');
+      usage();
+      return 2;
+    }
+    try {
+      return printProfile(request, { env, print, fetchTimeoutMs });
+    } catch (error) {
+      printError(`settings: ${/** @type {Error} */ (error).message}`);
+      return 2;
     }
   }
   const token = args.length === 2 && args[0] === 'machine' && args[1].startsWith('cap=') ? args[1].slice('cap='.length) : undefined;

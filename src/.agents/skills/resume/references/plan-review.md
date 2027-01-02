@@ -27,7 +27,8 @@ plan, the plan-reviewer follows them independently. This includes work on the wo
   whole before the plan review runs again or another seat reviews the plan. In a cloud build, read "Reviews in a cloud
   build" in [references/cloud-build.md](cloud-build.md) before the plan review runs.
 - Use [the plan dispatch instructions](../../cross-review/references/run-plan-review.md) on every route, including
-  native cloud review. Freeze the last reviewed plan before anyone revises it.
+  native cloud review. Freeze the last reviewed plan before anyone revises it. For a coordinated Home project, each
+  dispatch first takes **Security profile** in [home-job.md](home-job.md).
 
 ## Plan review rubric
 
@@ -48,7 +49,7 @@ A finding may be `blocking` only where it proves one of these five defects:
 1. A missed or altered acceptance criterion.
 2. An infeasible approach, wrong architectural seam, or broken slice boundary.
 3. Hard-to-undo or safety-floor harm, citing the full **Floor** in [review-and-push.md](review-and-push.md#6-verify-and-review) (including data loss, silent corruption, wrong numbers shown as real, unapproved money or cost, unsafe migrations, missing security evidence, unauthorized threat-model changes, or release defects).
-4. A weakened guard, secret-custody defect, or violation of the plan's declared `Threat boundary`, calibrated to the project's `securityProfile` read from the original fetched base `.agents/factory-settings.json` (defaulting to `customer-product` when absent, and leaving affected guarantees open when unreadable or malformed).
+4. A weakened guard, secret-custody defect, or violation of the plan's declared `Threat boundary`, calibrated to the project's `securityProfile` read from the original fetched base `.agents/factory-settings.json` (defaulting to `customer-product` when absent, and leaving affected guarantees open when unreadable or malformed) or, for a coordinated Home project, taken from the dispatch's **Security profile** line, as [home-job.md](home-job.md) says.
 5. A protected promise with no observable expected result that could show it failing.
 
 Unrequested work added beyond the card is deleted by the job without striking the scope or asking the owner. Every other

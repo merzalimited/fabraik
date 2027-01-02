@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkAgentSource, checkCodexAgentSource, checkAgentsDir, checkBuilderParity, checkCharterParity, checkSeatPolicy } from './check-agents.mjs';
+import { ENROLLED_PROJECT_MARKER, SECURITY_PROFILE_MARKER } from './home-project.mjs';
 import { presentRuntimes, SEATS } from './runtimes.mjs';
 
 const PRESENT = presentRuntimes('.');
@@ -327,6 +328,17 @@ test('the real seat charters match across runtimes', { skip: without('claude') |
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// new behaviour: card #853, claim 3.3.
+test('ANTI-REGRESSION: the four profile-reading charters name both exact security profile markers on each runtime', () => {
+  const missing = PRESENT.flatMap((runtime) => ['architect', 'plan-reviewer', 'reviewer', 'security-reviewer'].flatMap((seat) => {
+    const file = `${SEATS[runtime].directory}/${seat}${SEATS[runtime].extension}`;
+    const charter = readFileSync(file, 'utf8');
+    return [ENROLLED_PROJECT_MARKER, SECURITY_PROFILE_MARKER].map((marker) => marker.trimEnd())
+      .filter((marker) => !charter.includes(marker)).map((marker) => `${file}: ${marker}`);
+  }));
+  assert.deepEqual(missing, []);
 });
 
 // Price tag: recurring cost is two spawned CLI runs over a tiny fixture; retire it if the CLI stops being

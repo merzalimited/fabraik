@@ -239,12 +239,17 @@ Install a release that supports the key in the project and any Home running the 
 `"personal-tool"` to restore the default, opens a draft requiring the owner's approval of the exact head and base
 policy. The proposed value never governs its own review.
 
+A Home with the installed workflow can set it for an enrolled project with `securityProfiles` in the Home's own
+settings, which governs only where that project has no settings file at its base.
+`<distribution>/docs/INSTALL-SETTINGS-REFERENCE.md#set-it-from-a-home` in the Fabraik distribution owns the key, and
+[Job under a home](../resume/references/home-job.md) owns the dispatch step.
+
 **How a Tier 2 settings change reaches `main`.** `node scripts/settings.mjs main <changes>`, for example
 `node scripts/settings.mjs main waitForOwner=always`, saves one batch of Tier 2 settings changes to `main` as one commit
 with no pull request, and reports `Saved to main` only once `main` holds that commit. A change is `<key>=<value>` or
 `seat.<runtime>.<seat>.<setting>=<value>`, and `default` removes the key. The save refuses a batch holding a change above
 Tier 2 and names the route that change needs, and it refuses `externalReviewUnavailable`, `version`, `deliveryLane`,
-`coordinator`, `jobHistory` and `securityProfile`, which have no tier. A change to `.agents/factory-settings.json` takes
+`coordinator`, `jobHistory`, `securityProfile` and `securityProfiles`, which have no tier. A change to `.agents/factory-settings.json` takes
 the pull request route whatever the gate's exit, and a job never delivers it directly. Only the save takes it to `main`, run by the
 owner, or by an agent after the owner's yes to that exact batch, given through the runtime's prompt or, where the agent
 cannot show one, in chat; a yes to one batch never covers another. Claude Code asks before a save through its permission

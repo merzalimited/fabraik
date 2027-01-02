@@ -115,7 +115,7 @@ have checked them.
    | Create the draft | home root | `gh pr create --repo github.com/<repository> --head job/<N> --base main --draft --title "<title>" --body-file <file>`, then `gh pr view <pr> --repo github.com/<repository> --json number,headRefName,isDraft,url`, confirming `headRefName` is `job/<N>`; that `<pr>` and `url` are the only ones later steps use. Every `gh pr` and `gh issue` command from the home carries `--repo github.com/<repository>` |
    | Ready, undo and merge | home root | Exactly `gh pr ready --repo github.com/<repository> <pr>` and `gh pr ready --undo --repo github.com/<repository> <pr>`. After Ready, record its UTC time in the worklog and wait for the required checks with the home's `scripts/merge-watch.mjs --checks <pr> <full commit> <ready> <deadline>`, run as the merge watch row below says, and act on its result as [the Herdr merge route](herdr-job.md#deliver-a-pull-request) says in its steps 2 and 3, the Ready and undo commands being this row's; merge only after it exits 0 for that commit, in the order of that route. For a declared check, require the merge verdict from the declared-check row before submitting. Then confirm `gh pr view <pr> --repo github.com/<repository> --json headRefOid` matches `git -C <worktree> rev-parse HEAD` and run `gh pr merge --squash --delete-branch --match-head-commit <full commit> --repo github.com/<repository> <pr>` with that commit written out in full, never `--auto`. The git guard admits these forms only where a linked worktree of the home's clone at `projects/<project>`, on `job/<N>`, has `github.com/<repository>` as its origin, and the merge only when `<full commit>` is that worktree's HEAD; GitHub merges nothing but that commit. A failed check takes the pull request back to draft before the repair |
    | Commits, reads, pull requests and merges of a coordinated Herdr Codex job | its worktree | The commands of the three rows above, each run with the worktree as the command's working folder and without `-C <worktree>`; every `gh pr` and `gh issue` form keeps its `--repo github.com/<repository>`. The Codex guard admits branch work and publishing only there |
-   | Launch of a read-only Codex seat: `architect`, `oracle`, `security-reviewer`, `plan-reviewer`, `reviewer` or `reviewer-supplemental` | home root | The [named read-only seat launcher](codex.md#named-read-only-seat-launcher), or for `plan-reviewer` the `codex exec` in [the plan review](../../cross-review/references/run-plan-review.md), with `-C .`, in a coordinated Herdr Codex job too. Never start it from `<worktree>`: an enrolled project holds no seat files, so the launcher finds no role to start. The frozen assignment names `<worktree>` as its scope, and the seat reads it with `git -C <worktree>` |
+   | Launch of a read-only Codex seat: `architect`, `oracle`, `security-reviewer`, `plan-reviewer`, `reviewer` or `reviewer-supplemental` | home root | The [named read-only seat launcher](codex.md#named-read-only-seat-launcher), or for `plan-reviewer` the `codex exec` in [the plan review](../../cross-review/references/run-plan-review.md), with `-C .`, in a coordinated Herdr Codex job too. Never start it from `<worktree>`: an enrolled project holds no seat files, so the launcher finds no role to start. The frozen assignment names `<worktree>` as its scope, and the seat reads it with `git -C <worktree>`. For a coordinated project, take **Security profile** below first for every seat here it covers |
    | Herdr delivery of a coordinated job | home root | Each pinned form [the Herdr job reference](herdr-job.md) and [Deliver](deliver-reserve.md) name, `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs"` with `--delivery-route`, `--hold-delivery`, `--delivery-ready <seconds>`, `--delivery-pr <pr> <head> --arm`, `<pr> --held-delivery`, the confirming `--delivery-pr <pr> <head>`, and the native queue's `--queue-submit <pr> <head>` and `--queue-status <pr> <head> <entry-id> <admission-receipt>`, with [its route](herdr-job.md#deliver-through-the-native-merge-queue) for discovery and recovery, runs through the scratch-script form below: a script outside the worktree that unsets `GH_HOST` and `GH_REPO`, enters `<home>/worktrees/<name>/job-<N>` and runs only that command, since each form reads its repository from the worktree's origin and the queue submit's publishing guard refuses either variable, even one inherited. The reservation holder and the held watch run that script as background tasks |
    | Packages, `run-log`, tests, the merge watch and any project script that needs the worktree or clone as its folder | home root | A scratch script outside the worktree, given absolute paths, that enters that folder and runs only that command, with no `git` or `gh` command written in it, since a command inside a script is hidden from the git guard. The merge watch and the required-check wait are the home's `scripts/merge-watch.mjs <pr>` and `scripts/merge-watch.mjs --checks <pr> <full commit> <ready> <deadline>`, each run this way from the worktree, with `GH_HOST=github.com` and `GH_REPO=github.com/<repository>` set for the watch process and its children only, so a clone's GitHub CLI default cannot point it at another repository; these two are the only Home delivery commands that take the variables |
 
@@ -137,7 +137,43 @@ have checked them.
    list each allowed read with that prefix, such as `command(git -C <worktree> diff --no-ext-diff --no-textconv)`,
    keeping the same eight reads and the same denials. Never pass a folder inside a project to `-C` or `--add-dir`, and
    never start a reviewer with a project as its working folder, since that loads the project's hooks, plugins, MCP
-   servers and configuration into the reviewer.
+   servers and configuration into the reviewer. A reviewer started by hand or natively first takes **Security profile**.
+
+   **Security profile.** For a project marked `"coordinated": true`, this step comes before every dispatch, retries
+   included, of `architect`, `plan-reviewer` or `security-reviewer`, and of `reviewer` or `reviewer-supplemental` by hand
+   or natively. It holds on every route: the named read-only seat launcher, `codex exec`, `claude -p`, native seats,
+   manual and fallback Antigravity runs, and single-family and owner-approved reviews. From the home root, run:
+
+   `node scripts/settings.mjs profile --project=<name> --clone=<path> --issue=<N>`, where `<path>` is the entry's clone.
+   A coordinated job runs it as `node "$FABRAIK_WORKFLOW_ROOT/scripts/settings.mjs" profile` with the same arguments,
+   and a lock-based home with no pinned workflow runs `scripts/settings.mjs profile` with them through the verified
+   launcher, `node "<distribution>/fabraik-run.mjs" run scripts/settings.mjs profile`.
+
+   - **Exit 0** prints two lines:
+
+     ```text
+     Enrolled Home project: <name>
+     Security profile: <value> (<source>; repository <id>; project base <commit>; Home main <commit>)
+     ```
+
+     Check that the project base equals the dispatch's base, which is
+     `git -C <worktree> merge-base refs/remotes/origin/main HEAD` where the dispatch names none. Then copy both lines
+     unchanged to the start of the assignment, after the charter where the prompt embeds it. On a different base,
+     dispatch nothing.
+   - **Exit 1** prints one unresolved line, and **exit 2** prints none and gives its reason on stderr. On either, dispatch
+     nothing, leave the review or plan owed and report the cause. A manual route never stands in for a runner that refused
+     over the profile.
+
+   `review-pair.mjs --project` does all this for its own seats and keeps the line in `<attempt>/security-profile.txt`.
+   Never add the line to its inputs: it refuses one in `--context` or `--pending`. A project not marked coordinated, like
+   an ordinary repository, gets neither line, and its seats read the settings file at the project's base.
+
+   The home's `securityProfiles` entry for the repository governs where the project's base has no settings file, and the
+   project's own file governs where the home has no entry. With neither, the value is `customer-product`. A malformed
+   project settings file, or any project settings file beside a home entry, is unresolved and stops that project's
+   reviews until the project's `main` is repaired and the job rebased onto it or, where both exist, the home entry is
+   removed through a Home pull request. Only the project base and the home's fetched `main` are read, so no worktree file,
+   project head or Home pull request head chooses the value.
 
    **Closeout.** [Closeout](../../closeout/SKILL.md) steps 3 to 5 apply in full, including the lasting links, the
    verified receipts and the ownership check on each target. A home session substitutes only these commands and
@@ -194,7 +230,8 @@ home's rule wins.
    - **Startup without `package.json`.** A project without one skips `npm ci`, finds no npm and reports `npm ci
      skipped: no package.json`. Its check is the one the handoff declares in place of `npm run lint`.
    - **Review.** A Home whose settings name Claude Code alone has no other family: the single-family review in
-     [review-routes.md](review-routes.md) runs as native seats at the Home root, declared in the pull request body.
+     [review-routes.md](review-routes.md) runs as native seats at the Home root, each after item 4a's **Security
+     profile**, declared in the pull request body.
      With two families, the pair runs from the home root, with `--project <name>` for a worktree at the home's
      `worktrees/<name>/job-<N>`, as Cross-family reviewers says;
      `review-pair.mjs` run inside the project's clone or worktree stops before any preflight or launch, so no reviewer

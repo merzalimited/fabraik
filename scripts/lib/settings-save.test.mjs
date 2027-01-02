@@ -525,13 +525,19 @@ test('settings main refuses an untiered key naming the pull route', () => {
   withSaveRemote({}, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
     tripwire();
     const before = remoteMain();
-    const result = save('jobHistory=true', 'planApproval=true');
-    assert.notEqual(result.status, 0, output(result));
-    assert.ok(output(result).includes('node scripts/settings.mjs pull'), output(result));
-    assert.equal(remoteMain(), before);
-    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
-    assert.equal(ok(repo, ['status', '--porcelain']), '');
-    assertNothingLeft('after an untiered key');
+    const cases = /** @type {[string, string[], string][]} */ ([
+      ['an untiered key', ['jobHistory=true', 'planApproval=true'], 'node scripts/settings.mjs pull'],
+      ['securityProfiles', ['securityProfiles={"R_alpha":"personal-tool"}'], 'securityProfiles has no tier: change it with node scripts/settings.mjs pull'],
+    ]);
+    for (const [label, edits, route] of cases) {
+      const result = save(...edits);
+      assert.notEqual(result.status, 0, `${label}: ${output(result)}`);
+      assert.ok(output(result).includes(route), `${label}: ${output(result)}`);
+      assert.equal(remoteMain(), before, label);
+      assert.equal(existsSync(marker('worktree')), false, `${label}: a worktree was made`);
+      assert.equal(ok(repo, ['status', '--porcelain']), '', label);
+      assertNothingLeft(`after ${label}`);
+    }
   });
 });
 
@@ -1545,6 +1551,28 @@ test('settings pull opens a held draft for an untiered key', () => {
     const body = String(created[0].body);
     assert.ok(body.includes('securityProfile: "customer-product" -> "personal-tool"'), body);
     assert.ok(body.includes("security review trusts the owner's devices and enforces credential custody and the stated threat model"), body);
+    assertNothingLeft('after the pull');
+  });
+});
+
+// new behaviour
+test('settings pull opens a held draft showing both whole securityProfiles maps and what an entry governs', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteFile, advanceMain, pull, assertNothingLeft }) => {
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ securityProfiles: { R_alpha: 'customer-product' } })));
+    const before = branches(ok, remote);
+    const { result, calls } = pull({ number: 7 }, 'securityProfiles={"R_alpha":"customer-product","R_beta":"personal-tool"}');
+    assert.equal(result.status, 0, output(result));
+    const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
+    assert.equal(ok(remote, ['rev-parse', `${head}^`]), main);
+    assert.deepEqual(changedPaths(ok, remote, main, head), [SETTINGS_PATH]);
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ securityProfiles: { R_alpha: 'customer-product', R_beta: 'personal-tool' } })));
+    openedLines(result, 7, head);
+    const created = prCalls(calls, 'create');
+    assert.equal(created.length, 1, JSON.stringify(calls));
+    assert.ok(created[0].args.includes('--draft'), created[0].args.join(' '));
+    const body = String(created[0].body);
+    assert.ok(body.includes('securityProfiles: {"R_alpha":"customer-product"} -> {"R_alpha":"customer-product","R_beta":"personal-tool"}'), body);
+    assert.ok(body.includes("an entry sets an enrolled project's security review profile only where that project has no settings file; an entry and a project settings file together are unresolved, which stops that project's reviews"), body);
     assertNothingLeft('after the pull');
   });
 });
