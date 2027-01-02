@@ -486,6 +486,7 @@ test('ANTI-REGRESSION: lane: a push holding a defaultJobRuntime change is refuse
     const refusedRows = /** @type {[string, Tree[]][]} */ ([
       ['set, cleared, then another setting', [codex, base, approved]],
       ['set and cleared beside another setting the push keeps', [approved, saved({ planApproval: true, defaultJobRuntime: 'codex' }), approved]],
+      ['another setting set and cleared, then set', [approved, base, codex]],
       // Only the seat-files judge admits a setting-only seat change.
       ...(mode === 'seat-files' ? [['set, cleared, then a seat change', [codex, base, edit(base, recordedSeat(CLAUDE_RETUNED))]]] : []),
     ]);
