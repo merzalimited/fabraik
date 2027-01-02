@@ -1961,7 +1961,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "e6b9708ab6043f3a24e8642d9ca0f56d0ed98bb1ec268a0d5106798164ae7b13"
+      "sha256": "43a4fdb59d325fc5a8eff322f5a1e30507a4ade009fda0fd16dc868c57f7c3a3"
     },
     {
       "path": "scripts/lib/review-result.mjs",

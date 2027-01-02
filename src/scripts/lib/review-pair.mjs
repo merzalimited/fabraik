@@ -1389,7 +1389,8 @@ export async function main(args = process.argv.slice(2), {
     const context = options.context && readInput(resolve(cwd, options.context), 'context');
     if (homeJob) {
       for (const [option, text] of [['--context', context], ['--pending', options.pending]]) {
-        if (text?.split(/[\r\n]/).some((line) => line.trimStart().startsWith(SECURITY_PROFILE_MARKER))) {
+        // Known limit: the marker after any other character on its line is a quotation, which the charters read as evidence.
+        if (text?.split(/[\n\r\u2028\u2029]/).some((line) => line.trimStart().startsWith(SECURITY_PROFILE_MARKER))) {
           throw new UsageError(`${option} has a line that opens with "${SECURITY_PROFILE_MARKER}", which only this command may write in a Home review`);
         }
       }
