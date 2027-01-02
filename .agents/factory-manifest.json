@@ -663,7 +663,7 @@
     },
     {
       "path": ".claude/agents/architect.md",
-      "sha256": "572ea23c7c625661f82e2b702d20acc6c35aed83eb4e4afa8d36a01026d11a76"
+      "sha256": "c0b665068b5884427855497479a0f8ad6ad7da86d9446a57bf94713febe1ac78"
     },
     {
       "path": ".claude/agents/builder-lite.md",
@@ -687,7 +687,7 @@
     },
     {
       "path": ".claude/agents/plan-reviewer.md",
-      "sha256": "ac3fbb11b983f2604d94ee17efe356ee06af34aec904b48a54b61ab1f91abee8"
+      "sha256": "c2f0872b5a0bdf77a372df19cda7c580e4f756e1898b64c30d9f815bf46b6ae5"
     },
     {
       "path": ".claude/agents/reviewer-supplemental.md",
@@ -695,11 +695,11 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "9e2294ce1432214c8ef091c2d1b0ea11e8c1b5bd8859b65fbeb0b3299d46ccd0"
+      "sha256": "c49800d504a7822d04ddce10e66c4bd988ee6522ffd6166956bc08653d63b97d"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "ea02c775d8e4ac96c6cdbbdb210a0679a5e9c273e114991fdc4c1fedaa4b8d06"
+      "sha256": "9ebd2b3d34afb31069fc0414f38317509151bd54501b0e9ea740f6f1f23b4ae1"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -1183,7 +1183,7 @@
     },
     {
       "path": ".codex/agents/architect.toml",
-      "sha256": "001c858399b06fdc4908fa7fa6d0e7338cb0478a974814b4ac92d8728ce986da"
+      "sha256": "3431bb9c5751e65682c30d7a387f12388b5f3910f33a63dbae8cf3f26dd97650"
     },
     {
       "path": ".codex/agents/builder-lite.toml",
@@ -1207,7 +1207,7 @@
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
-      "sha256": "ddc9de22da86d9465f564c5ba22ca206364f984386114e6c2bb444b2055d06ee"
+      "sha256": "6876a8dbf34ca6e9364aa109b6160577d444d57b33aebcadea18d8fbd3b8a86d"
     },
     {
       "path": ".codex/agents/reviewer-supplemental.toml",
@@ -1215,11 +1215,11 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "6a77da03603c9f683fa699dc365ff5b398617483bbf0ddb31ed18645a72c7c01"
+      "sha256": "76f390a7a23b5b1a9205504e9e1d428593c8535b8e45269400d11c354a619bd6"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "54685dc9af74d915ae8e0b7f011b98fafecf2bda8940d5ceffbb7bffed0908ed"
+      "sha256": "b80a320147e3795ee8682105d622c55269e472c7a5a3b0da4f9ec683d1579d0b"
     },
     {
       "path": ".codex/agents/tester.toml",
@@ -1961,7 +1961,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "4539b8a12817e6287ea7d8d19bc23fe66aad5f7d904412e41875fefd6c39df19"
+      "sha256": "64e7340f3c1c8f2500ce1998da6819d0ca60ac43c85e1aeec06eb28a0999c2c5"
     },
     {
       "path": "scripts/lib/review-result.mjs",

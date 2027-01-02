@@ -4,12 +4,15 @@
 // Exit 0: every selected seat is valid. Exit 1: a seat is invalid or a read or launch failed. Exit 2: bad
 // usage, a run inside a Home's enrolled clone or its job worktree, a `--project` run the Home does not admit, a dirty
 // tree, owed or invalid pre-review evidence, a HEAD that moved after pre-review, an unsafe or existing attempt path, a
-// malformed seat/settings file, or a Codex review whose session or workflow snapshot reviewWorkflow refuses, with nothing
-// launched.
+// malformed seat/settings file, a `--project` security profile that is unresolved, planted or not the source attempt's, or
+// a Codex review whose session or workflow snapshot reviewWorkflow refuses, with nothing launched.
 //
 // --project <name>, run from a Home's root checkout, reviews that project's job worktree for --issue: every read of it
 // is `git -C <worktree>` from the Home root, every reviewer starts at the Home root on the Home's seats, the attempt is
-// written under the Home's worklog for the project, and no job history is recorded.
+// written under the Home's worklog for the project, and no job history is recorded. Each seat's frozen lines open with the
+// project's name and the one security profile line jobSecurityProfile gives for the frozen base, which the attempt keeps in
+// `security-profile.txt`. A run of one seat whose plan, card or settled file comes from a sibling attempt needs that
+// attempt's line to be the same up to the Home commit. --context and --pending may not hold the line's marker.
 //
 // Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none> --pending <text>`'s report
 // and refuses while the evidence is owed, or where the head it freezes is not the head that report judged.
@@ -33,11 +36,15 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { admittedOrOrdinary, cloneHome, homeProjectUse, jobQuestion, listedProjects, portableProjectName, readJobPolicy } from './home-project.mjs';
+import {
+  ENROLLED_PROJECT_MARKER, SECURITY_PROFILE_MARKER, admittedOrOrdinary, cloneHome, homeProjectUse, jobQuestion,
+  jobSecurityProfile, listedProjects, portableProjectName, projectBase, readJobPolicy,
+} from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { LIGHT_MODELS } from './light-shadow.mjs';
-import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
+import { authorizedClaudeReviewFallback, defaultRunner, readFetchedSettings } from './merge-evidence.mjs';
+import { ghExecutable } from './posix-shell.mjs';
 import { nativeCodexLaunch } from './process-inspection.mjs';
 import { LOCAL_HERDR_TERMINAL, readOnlySeatEnv, treeSettings } from './runtimes.mjs';
 import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview, within } from './review-pair-native.mjs';
@@ -151,9 +158,11 @@ function claudeSeatModel(text) {
 }
 
 // Shared frozen-input instructions carried by Codex, Claude and Antigravity review prompts. A Home review, which names
-// its project `checkout`, reads that worktree only through `git -C` and judges it by the project's own standards.
+// its project `checkout`, reads that worktree only through `git -C` and judges it by the project's own standards, and opens
+// with `profileLines`, its project's name and security profile.
 function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending,
-  checkout = /** @type {string | undefined} */ (undefined), extraIsolation = '' }) {
+  checkout = /** @type {string | undefined} */ (undefined), profileLines = /** @type {string | undefined} */ (undefined),
+  extraIsolation = '' }) {
   const q = checkout && shellQuoted(checkout);
   const read = q
     ? `Read the project worktree only with \`git -C ${q} diff ${CONTENT_FLAGS} ${base}...${head}\`, \`git -C ${q} show ${CONTENT_FLAGS} ` +
@@ -162,6 +171,7 @@ function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending,
       'change must satisfy.'
     : `Inspect \`git diff ${base}...${head}\` and files at ${head}.`;
   return [
+    ...(profileLines ? [profileLines] : []),
     `Review frozen base ${base} and head ${head} for issue ${cardRef(issue)}. ${read}`,
     `Use the frozen card and comments snapshot at ${outDir}/card.md instead of live issue reads, and the approved plan at ${plan}.`,
     `Still running or already scheduled, so in hand and outside your findings: ${pending}.`,
@@ -179,7 +189,7 @@ function frozenReviewLines({ issue, base, head, outDir, peerDir, plan, pending,
 /**
  * Shared direct review dispatch for Claude Code seats and standalone Herdr Codex reviewers.
  * @param {{ seat: string, issue: number|string, base: string, head: string, outDir: string, peerDir: string,
- *   plan: string, pending: string, context?: string, checkout?: string }} input
+ *   plan: string, pending: string, context?: string, checkout?: string, profileLines?: string }} input
  */
 export function buildReviewDispatch(input) {
   const lines = frozenReviewLines(input);
@@ -192,7 +202,7 @@ export function buildReviewDispatch(input) {
  * without a nested launcher child or Codex receipt. A Home review reads the Home's charter and takes its standards
  * from the project, as its frozen lines say.
  * @param {{ seat: string, issue: number|string, base: string, head: string, outDir: string, peerDir: string,
- *   plan: string, pending: string, context?: string, checkout?: string }} input
+ *   plan: string, pending: string, context?: string, checkout?: string, profileLines?: string }} input
  */
 export function buildAntigravityPrompt(input) {
   const primary = input.seat === 'reviewer';
@@ -1246,6 +1256,31 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
 // The name a seat's log lines carry; the light seat shares reviewer-supplemental's seat name.
 const seatLabel = ({ seat, dir }) => (dir === 'light' ? `${seat} light shadow` : seat);
 
+// The sibling attempt folders of `outDir` that hold any of the input files `sources`.
+function sourceAttemptsOf(sources, outDir) {
+  const parents = sources.filter(Boolean).map((source) => dirname(longRealpath(source)));
+  return new Set(parents.filter((parent) => dirname(parent) === dirname(outDir) && parent !== outDir));
+}
+
+// Where an attempt records its security profile line.
+const PROFILE_RECORD = 'security-profile.txt';
+const HOME_COMMIT_FIELD = '; Home main ';
+
+// Refuses a retry whose source attempt was reviewed under another security profile, or records none. The Home commit ends
+// the line and may differ, since an unrelated Home commit leaves the profile as it was.
+function requireSameProfile(sourceAttempt, profileLine) {
+  const governed = profileLine.slice(0, profileLine.lastIndexOf(HOME_COMMIT_FIELD) + HOME_COMMIT_FIELD.length);
+  let recorded = '';
+  try {
+    recorded = readFileSync(join(sourceAttempt, PROFILE_RECORD), 'utf8');
+  } catch {
+    // A missing or unreadable record is refused below.
+  }
+  if (!recorded.startsWith(governed) || !/^[0-9a-f]+\)\n$/.test(recorded.slice(governed.length))) {
+    throw new UsageError(`the source attempt ${sourceAttempt} does not record this run's security profile; run a fresh full attempt`);
+  }
+}
+
 function requirePhysicalAttemptDirectory(path) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat?.isDirectory() || longRealpath(path) !== path) {
@@ -1352,6 +1387,13 @@ export async function main(args = process.argv.slice(2), {
     const settledSource = options.settled === 'none' ? null : resolve(cwd, options.settled);
     const settledText = settledSource ? readInput(settledSource, 'settled') : 'none\n';
     const context = options.context && readInput(resolve(cwd, options.context), 'context');
+    if (homeJob) {
+      for (const [option, text] of [['--context', context], ['--pending', options.pending]]) {
+        if (text?.includes(SECURITY_PROFILE_MARKER)) {
+          throw new UsageError(`${option} holds "${SECURITY_PROFILE_MARKER}", which only this command may write in a Home review`);
+        }
+      }
+    }
     const needsCodexPrimary = peerFamily === 'codex' && (selected.some(({ dir }) => dir === 'primary')
       || (selected.some(({ dir }) => dir === 'supplemental') && !useAntigravity));
     const primary = needsCodexPrimary ? settingsOf('primary') : null;
@@ -1397,16 +1439,11 @@ export async function main(args = process.argv.slice(2), {
     if (lightOutDir && existsSync(lightShadowRoot)) {
       throw new UsageError(`the light shadow folder ${lightShadowRoot} exists: a job's Light shadow runs once`);
     }
+    const comparesProfile = homeJob !== null && selected.length === 1;
+    const sourceAttempts = claudeFallback || comparesProfile ? sourceAttemptsOf([planSource, cardSource, settledSource], outDir) : new Set();
     /** @type {string | null} */
     let claudeFallbackPeerDir = null;
     if (claudeFallback) {
-      const attemptRoot = dirname(outDir);
-      const sourceAttempts = new Set();
-      for (const source of [planSource, cardSource, settledSource]) {
-        if (!source) continue;
-        const parent = dirname(longRealpath(source));
-        if (dirname(parent) === attemptRoot && parent !== outDir) sourceAttempts.add(parent);
-      }
       if (sourceAttempts.size > 1) {
         throw new UsageError('--claude-fallback inputs come from different source attempts, so the supplemental peer folder cannot be identified');
       }
@@ -1419,11 +1456,20 @@ export async function main(args = process.argv.slice(2), {
       }
     }
 
-    const base = frozen('merge-base', 'origin/main', 'HEAD');
+    const base = projectBase((readArgs) => frozen(...readArgs));
     const head = frozen('rev-parse', 'HEAD');
     // The review must freeze the head pre-review judged, or a commit landing in between would be reviewed unchecked.
     if (head !== judgedHead) {
       throw new UsageError(`HEAD moved from ${judgedHead.slice(0, 9)}, the head pre-review judged, to ${head.slice(0, 9)}; rerun the review`);
+    }
+    /** @type {string | null} */
+    let profileLine = null;
+    if (homeJob) {
+      const { home, entry } = homeJob;
+      const { value, line } = jobSecurityProfile({ home, entry, base, gh: defaultRunner(ghExecutable(), 'gh.exe', { cwd, env: gitEnv() }) });
+      if (value === undefined) throw new UsageError(`${line}; no seat is launched and the review stays owed`);
+      if (comparesProfile) for (const sourceAttempt of sourceAttempts) requireSameProfile(sourceAttempt, line);
+      profileLine = line;
     }
     const gitCommonDir = launchers.some(({ runtime }) => runtime === 'antigravity') ? antigravityGitCommonDir(cwd, homeCheckout) : null;
     let parent = physicalCwd;
@@ -1460,6 +1506,7 @@ export async function main(args = process.argv.slice(2), {
         requirePhysicalAttemptDirectory(path);
       }
     }
+    if (profileLine !== null) writeFileSync(join(outDir, PROFILE_RECORD), `${profileLine}\n`);
     const plan = join(outDir, 'plan.md');
     writeFileSync(plan, planText);
     const card = cardSnapshot ?? execFileSync('gh', ['issue', 'view', options.issue,
@@ -1520,6 +1567,7 @@ export async function main(args = process.argv.slice(2), {
         seat: entry.seat, issue: options.issue, base, head, peerDir,
         outDir: directContext?.inputs ?? seatOutDir, plan: join(directContext?.inputs ?? seatOutDir, 'plan.md'),
         pending: options.pending, context: promptContext, checkout: homeCheckout,
+        profileLines: homeJob ? `${ENROLLED_PROJECT_MARKER}${homeJob.entry.name}\n${profileLine}` : undefined,
       };
       const prompt = entry.runtime === 'antigravity'
         ? { promptText: buildAntigravityPrompt(promptInput) }
